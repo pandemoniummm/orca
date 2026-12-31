@@ -1,0 +1,100 @@
+name: Desktop limit card check
+on:
+  push:
+    branches: [tmp/limit-card-check]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  desktop:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {"name": "linux-claude", "os": "ubuntu-24.04", "ref": "046b99e6024003799ead03309b3ec608389d9f22", "oldref": "", "expect": "new", "runs": "claude:unreadable,full-time,full-notime,room,timed codex:unreadable,full-time,full-notime,room,timed", "pictures": "yes", "phone": "yes"}
+          - {"name": "linux-antigravity", "os": "ubuntu-24.04", "ref": "046b99e6024003799ead03309b3ec608389d9f22", "oldref": "", "expect": "new", "runs": "antigravity:unreadable,full-time,full-notime,room,timed,noreset", "pictures": "", "phone": ""}
+          - {"name": "mac-claude", "os": "macos-15", "ref": "046b99e6024003799ead03309b3ec608389d9f22", "oldref": "", "expect": "new", "runs": "claude:unreadable,full-time,full-notime,room,timed codex:unreadable,full-time,full-notime,room,timed", "pictures": "", "phone": ""}
+          - {"name": "mac-antigravity", "os": "macos-15", "ref": "046b99e6024003799ead03309b3ec608389d9f22", "oldref": "", "expect": "new", "runs": "antigravity:unreadable,full-time,full-notime,room,timed,noreset", "pictures": "", "phone": ""}
+          - {"name": "windows-claude", "os": "windows-2025", "ref": "046b99e6024003799ead03309b3ec608389d9f22", "oldref": "", "expect": "new", "runs": "claude:unreadable,full-time,full-notime,room,timed", "pictures": "", "phone": ""}
+          - {"name": "windows-codex", "os": "windows-2025", "ref": "046b99e6024003799ead03309b3ec608389d9f22", "oldref": "", "expect": "new", "runs": "codex:unreadable,full-time,full-notime,room,timed", "pictures": "", "phone": ""}
+          - {"name": "windows-antigravity", "os": "windows-2025", "ref": "046b99e6024003799ead03309b3ec608389d9f22", "oldref": "", "expect": "new", "runs": "antigravity:unreadable,full-time,full-notime,room,timed,noreset", "pictures": "", "phone": ""}
+          - {"name": "today", "os": "ubuntu-24.04", "ref": "bef681c703f7eb74cc2f75d0a99de88ebf2cd33d", "oldref": "", "expect": "old", "runs": "claude:unreadable,full-time,full-notime", "pictures": "yes", "phone": "yes"}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    env:
+      ORCA_BACKGROUND_LAUNCH: '1'
+    steps:
+      - uses: actions/checkout@v6
+        with: { persist-credentials: false }
+      - run: cp -r .github/app-check "$RUNNER_TEMP/rig"
+      - name: Older phone page
+        if: matrix.oldref != ''
+        uses: actions/checkout@v6
+        with: { ref: '${{ matrix.oldref }}', persist-credentials: false }
+      - if: matrix.oldref != ''
+        uses: ./.github/actions/install-node-dependencies
+        with: { persist-native-cache: 'false' }
+      - if: matrix.oldref != ''
+        run: |
+          pnpm --dir mobile install --frozen-lockfile && pnpm run build:mobile-web
+          mkdir -p "$RUNNER_TEMP/older" && cp -r out/mobile-web "$RUNNER_TEMP/older/"
+      - uses: actions/checkout@v6
+        with: { ref: '${{ matrix.ref }}', persist-credentials: false }
+      - uses: ./.github/actions/install-node-dependencies
+        with:
+          restore-xterm-build: 'true'
+          native-runtime: electron
+          persist-native-cache: 'false'
+      - run: pnpm run build:cli && pnpm run build:electron-vite
+      - name: Phone page
+        if: matrix.phone == 'yes'
+        run: pnpm --dir mobile install --frozen-lockfile && pnpm run build:mobile-web
+      - name: Agent programs
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then sudo apt-get update -qq && sudo apt-get install -y -qq dbus gnome-keyring xvfb >/dev/null; fi
+          mkdir -p "$RUNNER_TEMP/clis" && cd "$RUNNER_TEMP/clis" && npm init -y >/dev/null && npm install --no-audit --no-fund @anthropic-ai/claude-code@2.1.354 @openai/codex@0.177.3
+          ls node_modules/.bin
+      - name: Block the credential store
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Add-Content native/windows-security/index.js "`nfor (const n of ['readGenericCredential','writeGenericCredential','compareAndWriteGenericCredential']) module.exports[n] = () => { require('node:fs').appendFileSync(process.env.QA_CREDENTIAL_LOG, n + '\n'); throw new Error('blocked for this check') }"
+      - name: Point the providers at this machine
+        run: |
+          f=/etc/hosts; [ "$RUNNER_OS" = Windows ] && f=/c/Windows/System32/drivers/etc/hosts
+          for h in api.anthropic.com console.anthropic.com platform.claude.com claude.ai chatgpt.com auth.openai.com api.openai.com oauth2.googleapis.com daily-cloudcode-pa.googleapis.com cloudcode-pa.googleapis.com us.i.posthog.com; do echo "127.0.0.1 $h"; done > hosts.add
+          if [ "$RUNNER_OS" = Windows ]; then cat hosts.add >> "$f"; else sudo sh -c "cat hosts.add >> $f"; fi
+          rm hosts.add
+      - name: Drive the app
+        env:
+          EXPECT: ${{ matrix.expect }}
+          PICTURES: ${{ matrix.pictures }}
+          RUNS: ${{ matrix.runs }}
+          PHONE: ${{ matrix.phone }}
+          OLD: ${{ matrix.oldref }}
+        run: |
+          export QA_WT="$PWD" QA_OUT="$RUNNER_TEMP/out" APP_COMMIT="$(git rev-parse HEAD)" GIT_CONFIG_GLOBAL=/dev/null
+          B="$RUNNER_TEMP/clis/node_modules/.bin"
+          if [ "$RUNNER_OS" = Windows ]; then
+            QA_WT="$(cygpath -w "$PWD")"; QA_OUT="$(cygpath -w "$RUNNER_TEMP/out")"; export QA_WT QA_OUT
+            export CLAUDE_BIN="$(cygpath -w "$B/claude.cmd")" CODEX_BIN="$(cygpath -w "$B/codex.cmd")" OPENSSL="$(cygpath -w "$(which openssl)")"
+          else export CLAUDE_BIN="$(node -p 'require("fs").realpathSync(process.argv[1])' "$B/claude")" CODEX_BIN="$(node -p 'require("fs").realpathSync(process.argv[1])' "$B/codex")"; fi
+          mkdir -p "$RUNNER_TEMP/out"
+          if [ "$PHONE" = yes ]; then
+            export CHROME="$(which google-chrome)" PHONE_DIRS="new=$PWD"
+            if [ -n "$OLD" ]; then export PHONE_DIRS="$PHONE_DIRS;old=$RUNNER_TEMP/older"; mkdir -p "$RUNNER_TEMP/older/out"; mv "$RUNNER_TEMP/older/mobile-web" "$RUNNER_TEMP/older/out/"; fi
+          fi
+          rc=0; run=""; [ "$RUNNER_OS" = Linux ] && run="xvfb-run -a -s '-screen 0 1280x900x24'"
+          for r in $RUNS; do eval "$run node \"$RUNNER_TEMP/rig/qa.mjs\" ${r%%:*} ${r#*:}" || rc=1; done
+          exit $rc
+      - name: Pack
+        if: always()
+        run: |
+          cd "$RUNNER_TEMP/out" && tar czf ../out.tgz --exclude=userData --exclude=home --exclude=repo --exclude='*.db' shots phone log.txt */*.jsonl */app*.log 2>/dev/null || true
+          cd .. && openssl cms -encrypt -binary -aes256 -outform DER -in out.tgz -out out.cms rig/cert.pem
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'out-${{ matrix.name }}', path: '${{ runner.temp }}/out.cms', retention-days: 1 }
