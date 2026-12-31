@@ -1,0 +1,62 @@
+name: Alert text check
+on:
+  push:
+    branches: [alert-text-check]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 85
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, ubuntu-24.04]
+        part: [1, 2]
+        include:
+          - os: windows-2025
+            part: w
+    defaults:
+      run:
+        shell: bash
+    env:
+      ORCA_BACKGROUND_LAUNCH: '1'
+      ORCA_BUILD_OUTPUT_CACHE: '0'
+      ORCA_TELEMETRY_DISABLED: '1'
+      NEW: dfda70699a2a26dbd5a116584dc04a9b26199afa
+      OLD: 5295be1d143c49f3fa2756b27820b05b69a9fdff
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - run: |
+          echo "STARTED=$(date +%s)" >> "$GITHUB_ENV"
+          git config --global core.longpaths true
+          cp -R alert-text-check "$RUNNER_TEMP/check"
+          mkdir "$RUNNER_TEMP/results"
+          git fetch --quiet --depth=1 https://github.com/stablyai/orca.git $NEW
+          git checkout -q --detach $NEW
+          test "$(git rev-parse HEAD)" = $NEW
+      - uses: ./.github/actions/install-node-dependencies
+        with:
+          native-runtime: electron
+          cache-pnpm-store: 'false'
+          persist-native-cache: 'false'
+      - name: Prepare builds
+        run: bash "$RUNNER_TEMP/check/build.sh" $OLD $NEW
+      - name: Check alert texts
+        if: runner.os != 'Windows'
+        run: bash "$RUNNER_TEMP/check/protect.sh" ${{ matrix.part }}
+      - name: Check alert texts on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          WINCASES: claude-system-main codex-system-main claude-system-bots codex-system-bots
+        run: '& "$env:RUNNER_TEMP\check\protect-win.ps1"'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: results-${{ matrix.os }}-${{ matrix.part }}
+          path: ${{ runner.temp }}/results
+          retention-days: 2

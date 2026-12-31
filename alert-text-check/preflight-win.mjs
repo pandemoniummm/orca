@@ -1,0 +1,12 @@
+// Isolation proof, run before the app itself is ever started: node preflight.mjs <build>
+import fs from 'node:fs';import {spawnSync} from 'node:child_process';import {home,envFor,electron,rootOf,AGENTS,lines,q,J} from './lib-win.mjs'
+const b=process.argv[2],root=rootOf(b),go=(h,file,extra={})=>spawnSync(electron(root),['-r',q+'\\guard-win.cjs',file],{env:{...envFor(h,9),ELECTRON_RUN_AS_NODE:'1',QA_AGENTS:AGENTS.join(' '),QA_ROOT:root,...extra},cwd:root,encoding:'utf8',windowsHide:true,timeout:100000})
+const h=home({name:'pf-'+b,build:b,mock:9,real:false}),r=go(h,q+'\\preflight-inner.cjs')
+console.log((r.stdout||'').replaceAll(q,'QA'),(r.stderr||'').replaceAll(q,'QA').slice(0,900))
+const ran=[...new Set(lines(h+'/events').map(e=>e.standIn))],g=lines(h+'/guard.log'),miss=AGENTS.filter(a=>!ran.includes(a)),real=g.filter(x=>x.credential&&!x.blocked).length
+// with the real programs in place: Orca resolves exactly those two files, and no socket leaves the machine
+const h2=home({name:'pf2-'+b,build:b,mock:9});fs.writeFileSync(q+'/pf2.cjs',`const req=require('module').createRequire(process.env.QA_ROOT+'\\\\x.js'),bin=(process.env.ORCA_E2E_QA_HOME+'\\\\bin').toLowerCase();(async()=>{const l=req(process.env.QA_ROOT+'\\\\qa-fixture.cjs');const c=[await l.resolveCodexCommandAsync(),l.resolveClaudeCommand()];const net=await Promise.all(['github.com','1.1.1.1'].map(h=>new Promise(r=>{const s=require('net').connect(443,h);s.on('connect',()=>r('OPEN'));s.on('error',e=>r(e.message))})));const f=await fetch('https://api.anthropic.com/').then(()=>'OPEN',e=>e.cause?.message||e.message);const v=c.map(x=>require('child_process').spawnSync(x,['--version'],{encoding:'utf8',windowsHide:true}).stdout.trim());console.log(JSON.stringify({inBin:c.every(x=>x.toLowerCase().startsWith(bin)),programs:c.map(x=>x.split('\\\\').pop()),versions:v,net,fetch:f}))})()`)
+const r2=go(h2,q+'\\pf2.cjs');console.log(r2.stdout,(r2.stderr||'').slice(0,400));let o={};try{o=JSON.parse(r2.stdout.trim().split('\n').pop())}catch{}
+const ok=r.status===0&&!miss.length&&!real&&o.inBin&&[...o.net,o.fetch].every(x=>x==='blocked by QA')
+console.log(J({preflight:b,ok,agentsAnsweredByStandIns:ran.length,of:AGENTS.length,miss,credentialCallsBlocked:g.filter(x=>x.credential).length,realCredentialReads:real,refused:g.filter(x=>x.refused).map(x=>x.refused+' '+x.file),registryUserPathHidden:g.some(x=>x.registryUserPath)}))
+fs.writeFileSync(q+'/preflight-'+b+'.ok',ok?'ok':'no');process.exit(ok?0:1)
