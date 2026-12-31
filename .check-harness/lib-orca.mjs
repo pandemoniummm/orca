@@ -220,22 +220,26 @@ export function installIsolatedShellProfile(homeDir, modeFilePath) {
   if (IS_LINUX) {
     const script = [
       `export PATH="${binPosix}:$PATH"`,
+      `_fnm_tag="init"`,
+      `_ssh_tag="init"`,
+      `_extra_path=""`,
       `if [ -f "${modeFilePath}" ]; then`,
       `  _mode="$(cat "${modeFilePath}")"`,
       `  case "$_mode" in`,
       `    fnm:*)`,
-      `      _tag="\${_mode#fnm:}"`,
-      `      export FNM_MULTISHELL_PATH="${homeDir}/fnm_multishells/$_tag"`,
-      `      export PATH="$FNM_MULTISHELL_PATH/bin:$PATH"`,
-      `      export SSH_AUTH_SOCK="/tmp/ssh-agent-$_tag.sock"`,
-      `      export SSH_AGENT_PID="$_tag"`,
+      `      _fnm_tag="\${_mode#fnm:}"`,
+      `      _ssh_tag="\${_mode#fnm:}"`,
       `      ;;`,
       `    path:*)`,
-      `      _tag="\${_mode#path:}"`,
-      `      export PATH="$PATH:${homeDir}/extra-bin-$_tag"`,
+      `      _extra_path="${homeDir}/extra-bin-\${_mode#path:}"`,
       `      ;;`,
       `  esac`,
       `fi`,
+      `export FNM_MULTISHELL_PATH="${homeDir}/fnm_multishells/$_fnm_tag"`,
+      `export PATH="$FNM_MULTISHELL_PATH/bin:$PATH"`,
+      `export SSH_AUTH_SOCK="/tmp/ssh-agent-$_ssh_tag.sock"`,
+      `export SSH_AGENT_PID="$_ssh_tag"`,
+      `if [ -n "$_extra_path" ]; then export PATH="$PATH:$_extra_path"; fi`,
       ''
     ].join('\n')
     fs.writeFileSync(path.join(homeDir, '.bash_profile'), script, 'utf8')
@@ -244,22 +248,26 @@ export function installIsolatedShellProfile(homeDir, modeFilePath) {
   } else if (IS_MAC) {
     const script = [
       `export PATH="${binPosix}:$PATH"`,
+      `_fnm_tag="init"`,
+      `_ssh_tag="init"`,
+      `_extra_path=""`,
       `if [ -f "${modeFilePath}" ]; then`,
       `  _mode="$(cat "${modeFilePath}")"`,
       `  case "$_mode" in`,
       `    fnm:*)`,
-      `      _tag="\${_mode#fnm:}"`,
-      `      export FNM_MULTISHELL_PATH="${homeDir}/fnm_multishells/$_tag"`,
-      `      export PATH="$FNM_MULTISHELL_PATH/bin:$PATH"`,
-      `      export SSH_AUTH_SOCK="/tmp/ssh-agent-$_tag.sock"`,
-      `      export SSH_AGENT_PID="$_tag"`,
+      `      _fnm_tag="\${_mode#fnm:}"`,
+      `      _ssh_tag="\${_mode#fnm:}"`,
       `      ;;`,
       `    path:*)`,
-      `      _tag="\${_mode#path:}"`,
-      `      export PATH="$PATH:${homeDir}/extra-bin-$_tag"`,
+      `      _extra_path="${homeDir}/extra-bin-\${_mode#path:}"`,
       `      ;;`,
       `  esac`,
       `fi`,
+      `export FNM_MULTISHELL_PATH="${homeDir}/fnm_multishells/$_fnm_tag"`,
+      `export PATH="$FNM_MULTISHELL_PATH/bin:$PATH"`,
+      `export SSH_AUTH_SOCK="/tmp/ssh-agent-$_ssh_tag.sock"`,
+      `export SSH_AGENT_PID="$_ssh_tag"`,
+      `if [ -n "$_extra_path" ]; then export PATH="$PATH:$_extra_path"; fi`,
       ''
     ].join('\n')
     fs.writeFileSync(path.join(homeDir, '.zprofile'), script, 'utf8')
@@ -267,17 +275,19 @@ export function installIsolatedShellProfile(homeDir, modeFilePath) {
   } else if (IS_WIN) {
     const psScript = [
       `$env:PATH = "${BIN_DIR};" + $env:PATH`,
+      `$fnmTag = "init"`,
+      `$extraPath = ""`,
       `if (Test-Path -LiteralPath "${modeFilePath}") {`,
       `  $m = (Get-Content -LiteralPath "${modeFilePath}" -Raw).Trim()`,
       `  if ($m.StartsWith("fnm:")) {`,
-      `    $tag = $m.Substring(4)`,
-      `    $env:FNM_MULTISHELL_PATH = "${homeDir}\\fnm_multishells\\" + $tag`,
-      `    $env:PATH = ($env:FNM_MULTISHELL_PATH + "\\bin;") + $env:PATH`,
+      `    $fnmTag = $m.Substring(4)`,
       `  } elseif ($m.StartsWith("path:")) {`,
-      `    $tag = $m.Substring(5)`,
-      `    $env:PATH = $env:PATH + ";${homeDir}\\extra-bin-" + $tag`,
+      `    $extraPath = "${homeDir}\\extra-bin-" + $m.Substring(5)`,
       `  }`,
       `}`,
+      `$env:FNM_MULTISHELL_PATH = "${homeDir}\\fnm_multishells\\" + $fnmTag`,
+      `$env:PATH = ($env:FNM_MULTISHELL_PATH + "\\bin;") + $env:PATH`,
+      `if ($extraPath) { $env:PATH = $env:PATH + ";" + $extraPath }`,
       ''
     ].join('\r\n')
     for (const sub of ['Documents\\PowerShell', 'Documents\\WindowsPowerShell']) {
@@ -293,6 +303,7 @@ export class OrcaApp {
     this.runDir = runDir
     this.options = options
     this.homeDir = path.join(runDir, 'home')
+    this.appHomeDir = IS_MAC ? process.env.HOME || this.homeDir : this.homeDir
     this.userDataDir = path.join(runDir, 'userData')
     this.wsDir = path.join(runDir, 'workspaces')
     this.tmpDir = path.join(runDir, 'tmp')
@@ -404,7 +415,7 @@ export class OrcaApp {
           lastAuthenticatedAt: now - 120_000 + i
         })
       }
-      const sysCodex = path.join(this.homeDir, '.codex')
+      const sysCodex = path.join(this.appHomeDir, '.codex')
       fs.mkdirSync(sysCodex, { recursive: true })
       const sysJwt = makeCodexJwt('codex-sys@example.invalid', 'user_sys', 'acct_system')
       fs.writeFileSync(
@@ -416,7 +427,7 @@ export class OrcaApp {
     const claudeManagedAccounts = []
     if (Array.isArray(claudeAccounts) && claudeAccounts.length > 0) {
       const claudeBaseSettings = { skipDangerousModePermissionPrompt: true }
-      const sysClaudeDir = path.join(this.homeDir, '.claude')
+      const sysClaudeDir = path.join(this.appHomeDir, '.claude')
       fs.mkdirSync(sysClaudeDir, { recursive: true })
       fs.writeFileSync(path.join(sysClaudeDir, 'settings.json'), JSON.stringify(claudeBaseSettings, null, 2))
       const projMap = {}
@@ -424,7 +435,7 @@ export class OrcaApp {
         projMap[r] = { allowedTools: [], hasTrustDialogAccepted: true, hasCompletedProjectOnboarding: true }
       }
       fs.writeFileSync(
-        path.join(this.homeDir, '.claude.json'),
+        path.join(this.appHomeDir, '.claude.json'),
         JSON.stringify({ hasCompletedOnboarding: true, bypassPermissionsModeAccepted: true, projects: projMap }, null, 2)
       )
       for (let i = 0; i < claudeAccounts.length; i++) {
@@ -731,11 +742,11 @@ export class OrcaApp {
       ...process.env,
       ...this.busEnv,
       PATH: IS_MAC ? `${BIN_DIR}:/usr/bin:/bin:/usr/sbin:/sbin` : [BIN_DIR, ...cleanPathParts].join(path.delimiter),
-      HOME: this.homeDir,
-      USERPROFILE: this.homeDir,
+      HOME: this.appHomeDir,
+      USERPROFILE: this.appHomeDir,
       ORCA_BACKGROUND_LAUNCH: '1',
       ORCA_E2E_USER_DATA_DIR: this.userDataDir,
-      ORCA_E2E_HOME_DIR: this.homeDir,
+      ORCA_E2E_HOME_DIR: this.appHomeDir,
       DISABLE_AUTOUPDATER: '1',
       ORCA_DISABLE_AUTO_UPDATE: '1',
       AGY_CLI_DISABLE_AUTO_UPDATE: 'true',
@@ -763,6 +774,7 @@ export class OrcaApp {
       env.SHELL = '/bin/bash'
     } else if (IS_MAC) {
       env.SHELL = '/bin/zsh'
+      env.ZDOTDIR = this.homeDir
       env.PS1 = '$ '
       env.PROMPT = '$ '
       env.CHECK_MAC_KEYCHAIN = KEYCHAIN_PATH
@@ -799,20 +811,20 @@ export class OrcaApp {
     const args = [
       `--user-data-dir=${this.userDataDir}`,
       `--remote-debugging-port=${this.cdpPort}`,
+      '--remote-debugging-address=127.0.0.1',
+      '--window-size=1280,800',
       '--disable-gpu',
-      '--no-first-run',
-      ...(IS_LINUX ? ['--no-sandbox', '--password-store=gnome-libsecret'] : []),
-      ...(this.inspectPort ? [`--inspect=${this.inspectPort}`] : []),
+      ...(IS_LINUX ? ['--no-sandbox', '--disable-dev-shm-usage', '--password-store=gnome-libsecret'] : []),
+      ...(this.inspectPort ? [`--inspect=127.0.0.1:${this.inspectPort}`] : []),
       ...extraArgs
     ]
-    const outStream = fs.createWriteStream(path.join(this.runDir, 'electron-stdout.log'), { flags: 'a' })
-    const errStream = fs.createWriteStream(path.join(this.runDir, 'electron-stderr.log'), { flags: 'a' })
+    log(`[boot] launching ${path.basename(ELECTRON_BIN)} cdp=${this.cdpPort} inspect=${this.inspectPort || 'none'} runDir=${path.basename(this.runDir)}`)
+    const logFd = fs.openSync(path.join(this.runDir, 'electron-stderr.log'), 'a')
     this.electronProc = spawn(ELECTRON_BIN, args, {
       env: this.buildAppEnv(),
-      stdio: ['ignore', 'pipe', 'pipe']
+      stdio: ['ignore', logFd, logFd]
     })
-    this.electronProc.stdout.pipe(outStream)
-    this.electronProc.stderr.pipe(errStream)
+    fs.closeSync(logFd)
 
     const cdpUntil = Date.now() + 45_000
     let connected = false
@@ -823,21 +835,31 @@ export class OrcaApp {
       try {
         const res = await fetch(`http://127.0.0.1:${this.cdpPort}/json/version`, { signal: AbortSignal.timeout(2000) })
         if (res.ok) {
-          this.browser = await chromium.connectOverCDP(`http://127.0.0.1:${this.cdpPort}`)
+          this.browser = await chromium.connectOverCDP(`http://127.0.0.1:${this.cdpPort}`, { timeout: 25_000 })
           connected = true
           break
         }
       } catch {}
       await sleep(250)
     }
-    if (!connected) throw new Error('Timed out waiting for Electron CDP')
+    if (!connected) {
+      const tail = fs.existsSync(path.join(this.runDir, 'electron-stderr.log'))
+        ? fs.readFileSync(path.join(this.runDir, 'electron-stderr.log'), 'utf8').slice(-1500)
+        : ''
+      throw new Error(`Timed out waiting for Electron CDP (exit=${this.electronProc.exitCode}). Log tail:\n${tail}`)
+    }
+    log(`[boot] CDP connected (${path.basename(this.runDir)})`)
 
     const pageUntil = Date.now() + 45_000
     while (Date.now() < pageUntil) {
       for (const ctx of this.browser.contexts()) {
         for (const p of ctx.pages()) {
           try {
-            if (await p.evaluate(() => Boolean(window.api?.runtime?.call && window.api?.pty && window.api?.repos))) {
+            const ok = await Promise.race([
+              p.evaluate(() => Boolean(window.api?.runtime?.call && window.api?.pty && window.api?.repos)),
+              sleep(4000).then(() => false)
+            ])
+            if (ok) {
               this.page = p
               break
             }
@@ -849,8 +871,9 @@ export class OrcaApp {
       await sleep(250)
     }
     if (!this.page) throw new Error('Timed out waiting for Orca renderer page')
+    log(`[boot] renderer page ready (${path.basename(this.runDir)})`)
 
-    await this.page.setViewportSize({ width: 1280, height: 800 }).catch(() => {})
+    await Promise.race([this.page.setViewportSize({ width: 1280, height: 800 }), sleep(5000)]).catch(() => {})
     await sleep(1000)
     await this.dismissPopups()
 
@@ -860,6 +883,7 @@ export class OrcaApp {
         asarPath: ASAR_PATH,
         logFile: path.join(this.runDir, 'inspector.jsonl')
       })
+      log(`[boot] inspector attached (${path.basename(this.runDir)})`)
     }
 
     this.page.on('console', (msg) => {
@@ -894,13 +918,18 @@ export class OrcaApp {
     await this.launchElectron(extraArgs)
   }
 
-  async rpc(method, params = {}, withOrch = false) {
+  async rpc(method, params = {}, withOrch = false, timeoutMs = 45_000) {
     const payload = {
       method,
       params,
       ...(withOrch ? { orchestration: { contractVersion: 1, requestId: crypto.randomUUID() } } : {})
     }
-    const resp = await this.page.evaluate((a) => window.api.runtime.call(a), payload)
+    const resp = await Promise.race([
+      this.page.evaluate((a) => window.api.runtime.call(a), payload),
+      sleep(timeoutMs).then(() => {
+        throw new Error(`RPC ${method} timed out after ${timeoutMs}ms`)
+      })
+    ])
     if (!resp || resp.ok === false) {
       throw new Error(`RPC ${method} failed: ${JSON.stringify(resp?.error || resp)}`)
     }

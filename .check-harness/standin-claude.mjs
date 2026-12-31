@@ -216,10 +216,11 @@ function postDirectHook(eventName, payloadObj) {
       env: process.env.ORCA_AGENT_HOOK_ENV || 'production',
       payload: payloadObj
     })
+    const hookPath = process.env.ORCA_CUSTOM_HOOK_PATH || '/hook/claude'
     const req = http.request({
       hostname: '127.0.0.1',
       port: Number(port),
-      path: '/hook/claude',
+      path: hookPath,
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -244,27 +245,37 @@ function invokeClaudeHook(eventName, extra = {}) {
     ...extra
   }
   const payload = JSON.stringify(payloadObj)
-  const pluginDir = opt(['--plugin-dir'])
+  const pluginDirs = []
+  const cliPluginDir = opt(['--plugin-dir'])
+  if (cliPluginDir) pluginDirs.push(cliPluginDir)
+  for (const d of String(process.env.CLAUDE_CODE_PLUGIN_DIRS || '').split(path.delimiter)) {
+    if (d && !pluginDirs.includes(d)) pluginDirs.push(d)
+  }
+  const envPluginDir = process.env.ORCA_CLAUDE_HOOK_PLUGIN_DIR
+  if (envPluginDir && !pluginDirs.includes(envPluginDir)) pluginDirs.push(envPluginDir)
   const jsonCandidates = [
-    path.join(claudeDir, 'settings.json'),
-    path.join(homeDir, '.claude', 'settings.json'),
-    ...(pluginDir ? [path.join(pluginDir, 'hooks', 'hooks.json')] : [])
+    ...pluginDirs.map((d) => ({ file: path.join(d, 'hooks', 'hooks.json'), pluginRoot: d })),
+    { file: path.join(claudeDir, 'settings.json'), pluginRoot: pluginDirs[0] || null },
+    { file: path.join(homeDir, '.claude', 'settings.json'), pluginRoot: pluginDirs[0] || null }
   ]
   const seenCmds = new Set()
   let ranCount = 0
   const sources = []
   const results = []
-  for (const cfgPath of jsonCandidates) {
+  for (const { file: cfgPath, pluginRoot } of jsonCandidates) {
     if (!fs.existsSync(cfgPath)) continue
     try {
       const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'))
-      const groups = cfg?.hooks?.[eventName] || []
+      const groups =
+        cfg?.hooks?.[eventName] ||
+        (eventName === 'StopFailure' ? cfg?.hooks?.Stop : null) ||
+        []
       if (!Array.isArray(groups) || groups.length === 0) continue
       for (const grp of groups) {
         const list = Array.isArray(grp?.hooks) ? grp.hooks : [grp]
         for (const h of list) {
           if (h?.type !== 'command' || typeof h.command !== 'string' || !h.command.trim()) continue
-          const cmdStr = pluginDir ? h.command.replaceAll('${CLAUDE_PLUGIN_ROOT}', pluginDir) : h.command
+          const cmdStr = pluginRoot ? h.command.replaceAll('${CLAUDE_PLUGIN_ROOT}', pluginRoot) : h.command
           const dedupKey = Array.isArray(h.args) ? `${cmdStr}\0${h.args.join('\0')}` : cmdStr
           if (seenCmds.has(dedupKey)) continue
           seenCmds.add(dedupKey)
@@ -354,7 +365,7 @@ function openPromptEditor(mode = 'vim') {
       logEvent('editor_open_limit_fired', { conversationId })
       invokeClaudeHook('UserPromptSubmit', { prompt: 'HIT_LIMIT_EDITOR_OPEN' })
       setTimeout(() => {
-        invokeClaudeHook('StopFailure', { error: 'rate_limit', error_details: msg })
+        invokeClaudeHook('StopFailure', { error: 'rate_limit', error_details: msg, last_assistant_message: msg })
       }, 80)
     }
   }, 150)
@@ -426,7 +437,7 @@ function handlePrompt(raw) {
     setTimeout(() => {
       const msg = "You've hit your limit · resets 8pm (UTC)"
       process.stdout.write(`\n${msg}\n`)
-      invokeClaudeHook('StopFailure', { error: 'rate_limit', error_details: msg })
+      invokeClaudeHook('StopFailure', { error: 'rate_limit', error_details: msg, last_assistant_message: msg })
       drawPrompt()
     }, 100)
     return

@@ -341,6 +341,11 @@ function openPromptEditor(mode = 'vim') {
       appendRolloutRaw({
         timestamp: new Date().toISOString(),
         type: 'event_msg',
+        payload: { type: 'task_started', turn_id: turnId }
+      })
+      appendRolloutRaw({
+        timestamp: new Date().toISOString(),
+        type: 'event_msg',
         payload: {
           type: 'token_count',
           rate_limits: {
@@ -360,9 +365,9 @@ function openPromptEditor(mode = 'vim') {
         }
       })
       logEvent('editor_open_limit_fired', { conversationId, turnId })
-      invokeCodexHook('UserPromptSubmit', { prompt: 'HIT_LIMIT_EDITOR_OPEN' })
+      invokeCodexHook('UserPromptSubmit', { prompt: 'HIT_LIMIT_EDITOR_OPEN', turn_id: turnId })
       setTimeout(() => {
-        invokeCodexHook('Stop', { last_assistant_message: "You've hit your usage limit. Try again later." })
+        invokeCodexHook('Stop', { turn_id: turnId, last_assistant_message: "You've hit your usage limit. Try again later." })
       }, 80)
     }
   }, 150)
@@ -415,6 +420,11 @@ function handlePrompt(raw) {
     appendRolloutRaw({
       timestamp: new Date().toISOString(),
       type: 'event_msg',
+      payload: { type: 'task_started', turn_id: turnId }
+    })
+    appendRolloutRaw({
+      timestamp: new Date().toISOString(),
+      type: 'event_msg',
       payload: {
         type: 'token_count',
         rate_limits: {
@@ -437,10 +447,10 @@ function handlePrompt(raw) {
       }
     })
     logEvent('prompt_limit', { conversationId, turnId, text: text.slice(0, 200) })
-    invokeCodexHook('UserPromptSubmit', { prompt: text })
+    invokeCodexHook('UserPromptSubmit', { prompt: text, turn_id: turnId })
     setTimeout(() => {
       process.stdout.write("\nYou've hit your usage limit. Try again later.\n")
-      invokeCodexHook('Stop', { last_assistant_message: "You've hit your usage limit. Try again later." })
+      invokeCodexHook('Stop', { turn_id: turnId, last_assistant_message: "You've hit your usage limit. Try again later." })
       drawPrompt()
     }, 100)
     return

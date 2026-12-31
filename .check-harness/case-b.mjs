@@ -123,11 +123,11 @@ async function runDataAgentSuite(provider) {
   try {
     app.prepareDirs()
     app.seedOrcaData({ repos: [repoDir] })
-    const { acctA, acctB } = seedManagedDataAccountsOnDisk(app.userDataDir, app.homeDir, provider)
+    const { acctA, acctB } = seedManagedDataAccountsOnDisk(app.userDataDir, app.appHomeDir, provider)
     await app.start()
 
     const evLog = path.join(runDir, `${provider}-events.jsonl`)
-    const expectedExpandedDir = path.join(app.homeDir, `tilde-${provider}-folder`)
+    const expectedExpandedDir = path.join(app.appHomeDir, `tilde-${provider}-folder`)
 
     // 1. Launch terminal on Account A
     const term = await app.launchAgent(provider, { worktreeDir: repoDir, surface: 'terminal' })
@@ -290,6 +290,12 @@ async function runDataAgentSuite(provider) {
     log(`[${trialName}] pass=${pass} cold=${coldRestoreOk} tilde=${tildeExpandedInitial}/${tildeExpandedAfterRestart} dblSleep=${doubleSleepOk} removedZero=${removedStartsZero}`)
     return res
   } finally {
+    try {
+      const claudeLog = path.join(runDir, 'claude-events.jsonl')
+      if (fs.existsSync(claudeLog)) {
+        fs.copyFileSync(claudeLog, path.join(OUT_DIR, `${trialName}-events.jsonl`))
+      }
+    } catch {}
     await app.stop()
   }
 }
@@ -331,7 +337,8 @@ async function runCustomClaudeB2() {
       ],
       activeClaudeId: 'claude-acct-a'
     })
-    const customHome = path.join(app.homeDir, 'custom-claude-home')
+    const customHome = path.join(app.appHomeDir, 'custom-claude-home')
+    fs.rmSync(customHome, { recursive: true, force: true })
     fs.mkdirSync(customHome, { recursive: true })
     fs.writeFileSync(
       path.join(customHome, '.claude.json'),
@@ -377,7 +384,7 @@ async function runCustomClaudeB2() {
     const hostProof = app.verifyTerminalHost()
     const convId = start1.conversationId
     const expectedCustomHome = path.resolve(customHome).toLowerCase()
-    const expectedFlagDir = path.resolve(path.join(app.homeDir, 'custom-flag-dir')).toLowerCase()
+    const expectedFlagDir = path.resolve(path.join(app.appHomeDir, 'custom-flag-dir')).toLowerCase()
 
     const checkEntry = (ev) => ({
       ownAccount: ev.account === 'Custom',
@@ -459,6 +466,12 @@ async function runCustomClaudeB2() {
     log(`[${trialName}] pass=${pass} movedToB=${movedToB} init=${JSON.stringify(initialCheck)} wake2=${JSON.stringify(wake2Check)}`)
     return res
   } finally {
+    try {
+      const claudeLog = path.join(runDir, 'claude-events.jsonl')
+      if (fs.existsSync(claudeLog)) {
+        fs.copyFileSync(claudeLog, path.join(OUT_DIR, `${trialName}-events.jsonl`))
+      }
+    } catch {}
     await app.stop()
   }
 }

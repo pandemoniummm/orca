@@ -513,6 +513,12 @@ async function runCaseDTrial({ agent, switchMode, editorMode }) {
     log(`[${trialName}] pass=${pass} alive=${agentAliveAfterSwitch}/${editorAliveAfterSwitch} toast=${Boolean(heldToast)} unsaved=${unsavedTextDeliveredToPrompt} movedB=${movedOnB} sameConv=${sameConv}`)
     return res
   } finally {
+    try {
+      const logFile = path.join(runDir, agent === 'antigravity' ? 'agy-events.jsonl' : `${agent}-events.jsonl`)
+      if (fs.existsSync(logFile)) {
+        fs.copyFileSync(logFile, path.join(OUT_DIR, `${trialName}-events.jsonl`))
+      }
+    } catch {}
     await app.stop()
   }
 }

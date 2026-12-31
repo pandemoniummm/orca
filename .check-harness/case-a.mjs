@@ -151,7 +151,8 @@ async function runSingleTrial({ trialName, surface, envMutation, expectContinue 
       continuedOnB = Boolean(bEv)
       bConvId = bEv ? (surface === 'terminal' ? bEv.conversationId : bEv.sessionId) : null
     } else {
-      await sleep(5000)
+      // On chat, check right after hold finishes (1.5s) BEFORE periodic retry ticks can start a brand-new attempt!
+      await sleep(surface === 'chat' ? 1500 : 4500)
       const evs = readJsonl(agyLog)
       const bReplies =
         surface === 'terminal'

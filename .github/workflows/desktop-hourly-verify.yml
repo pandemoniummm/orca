@@ -279,7 +279,7 @@ jobs:
           echo "CHECK_MAC_KEYCHAIN=$KC" >> "$GITHUB_ENV"
 
           cat > "$WORK_DIR/pf.conf" <<'EOF'
-          pass quick on lo0 all flags S/SA keep state
+          pass quick on lo0 all
           block return out quick proto tcp all group = 12
           block return out quick proto udp all group = 12
           EOF
@@ -449,16 +449,19 @@ jobs:
           New-Item -ItemType Directory -Force -Path $binDir, $outDir | Out-Null
 
           $csc = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-          & $csc /nologo /optimize /out:(Join-Path $binDir 'cred-tool.exe') (Join-Path $harness 'cred-tool.cs')
+          $credExe = Join-Path $binDir 'cred-tool.exe'
+          & $csc /nologo /optimize "/out:$credExe" (Join-Path $harness 'cred-tool.cs')
           if ($LASTEXITCODE -ne 0) { throw 'cred-tool compile failed' }
-          & $csc /nologo /optimize /out:(Join-Path $binDir 'win-notepad-ctl.exe') (Join-Path $harness 'win-notepad-ctl.cs')
+          $npExe = Join-Path $binDir 'win-notepad-ctl.exe'
+          & $csc /nologo /optimize "/out:$npExe" (Join-Path $harness 'win-notepad-ctl.cs')
           if ($LASTEXITCODE -ne 0) { throw 'win-notepad-ctl compile failed' }
           # Native standalone claude.exe (no child wrapper process)
-          & $csc /nologo /optimize /out:(Join-Path $binDir 'claude.exe') (Join-Path $harness 'standin-claude.cs')
+          $claudeExe = Join-Path $binDir 'claude.exe'
+          & $csc /nologo /optimize "/out:$claudeExe" (Join-Path $harness 'standin-claude.cs')
           if ($LASTEXITCODE -ne 0) { throw 'standin-claude compile failed' }
 
           $shimExe = Join-Path $binDir 'shim-base.exe'
-          & $csc /nologo /optimize /out:$shimExe (Join-Path $harness 'shim.cs')
+          & $csc /nologo /optimize "/out:$shimExe" (Join-Path $harness 'shim.cs')
           if ($LASTEXITCODE -ne 0) { throw 'shim compile failed' }
           foreach ($n in @('agy', 'codex', 'opencode', 'devin', 'muse')) {
             Copy-Item -LiteralPath $shimExe -Destination (Join-Path $binDir "$n.exe") -Force
@@ -468,7 +471,7 @@ jobs:
           $stubSrc = Join-Path $workDir 'stub.cs'
           'class S { static int Main() { return 127; } }' | Set-Content -Path $stubSrc
           $stubExe = Join-Path $binDir 'stub-base.exe'
-          & $csc /nologo /optimize /out:$stubExe $stubSrc
+          & $csc /nologo /optimize "/out:$stubExe" $stubSrc
           foreach ($n in @('acli','aider','amp','ante','antigravity','auggie','autohand','cbc','cline','cn','codebuddy','codebuff','command-code','copilot','crush','cursor-agent','droid','dsh-tui','dst','freebuff','gemini','goose','grok','hermes','jcode','kilo','kimi','kimi-code','kiro-cli','mcode','mimo','mistral-vibe','omp','openclaude','openclaw','opencode2','pi','prime-agent','qoder','qodercli','qoderclicn','qodercn','qwen','reasonix','traecli','vibe','zcode')) {
             Copy-Item -LiteralPath $stubExe -Destination (Join-Path $binDir "$n.exe") -Force
           }
@@ -538,8 +541,10 @@ jobs:
         if: always()
         shell: pwsh
         run: |
-          & C:\work\orca-check\bin\cred-tool.exe delete gemini:antigravity 2>$null
-          & C:\work\orca-check\bin\cred-tool.exe delete gemini:antigravity-unified 2>$null
+          if (Test-Path 'C:\work\orca-check\bin\cred-tool.exe') {
+            & C:\work\orca-check\bin\cred-tool.exe delete gemini:antigravity 2>$null
+            & C:\work\orca-check\bin\cred-tool.exe delete gemini:antigravity-unified 2>$null
+          }
           & netsh advfirewall firewall delete rule name="Block-Orca-Orca.exe" 2>$null
           & netsh advfirewall firewall delete rule name="Block-Orca-orca-terminal-host.exe" 2>$null
 

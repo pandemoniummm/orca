@@ -139,7 +139,9 @@ class StandinClaude {
       sb.Append(",\"payload\":").Append(payloadJson);
       sb.Append("}");
       byte[] bytes = new UTF8Encoding(false).GetBytes(sb.ToString());
-      var req = (HttpWebRequest)WebRequest.Create("http://127.0.0.1:" + port + "/hook/claude");
+      string hookPath = Environment.GetEnvironmentVariable("ORCA_CUSTOM_HOOK_PATH");
+      if (string.IsNullOrEmpty(hookPath)) hookPath = "/hook/claude";
+      var req = (HttpWebRequest)WebRequest.Create("http://127.0.0.1:" + port + hookPath);
       req.Method = "POST";
       req.ContentType = "application/json";
       req.Headers["X-Orca-Agent-Hook-Token"] = token;
@@ -207,26 +209,38 @@ class StandinClaude {
       + (string.IsNullOrEmpty(extraFieldsJson) ? "" : "," + extraFieldsJson)
       + "}";
 
-    var cands = new List<string>();
-    cands.Add(Path.Combine(claudeDir, "settings.json"));
-    cands.Add(Path.Combine(homeDir, ".claude", "settings.json"));
-    if (!string.IsNullOrEmpty(pluginDir)) {
-      cands.Add(Path.Combine(pluginDir, "hooks", "hooks.json"));
+    var cands = new List<KeyValuePair<string, string>>();
+    var pDirs = new List<string>();
+    if (!string.IsNullOrEmpty(pluginDir)) pDirs.Add(pluginDir);
+    string envPluginDirs = Environment.GetEnvironmentVariable("CLAUDE_CODE_PLUGIN_DIRS") ?? "";
+    foreach (string d in envPluginDirs.Split(new[] { Path.PathSeparator }, StringSplitOptions.RemoveEmptyEntries)) {
+      if (!pDirs.Contains(d)) pDirs.Add(d);
     }
+    string envHookPlugin = Environment.GetEnvironmentVariable("ORCA_CLAUDE_HOOK_PLUGIN_DIR") ?? "";
+    if (!string.IsNullOrEmpty(envHookPlugin) && !pDirs.Contains(envHookPlugin)) pDirs.Add(envHookPlugin);
+    foreach (string d in pDirs) {
+      cands.Add(new KeyValuePair<string, string>(Path.Combine(d, "hooks", "hooks.json"), d));
+    }
+    string defaultRoot = pDirs.Count > 0 ? pDirs[0] : "";
+    cands.Add(new KeyValuePair<string, string>(Path.Combine(claudeDir, "settings.json"), defaultRoot));
+    cands.Add(new KeyValuePair<string, string>(Path.Combine(homeDir, ".claude", "settings.json"), defaultRoot));
 
     int ranCount = 0;
     string sourceUsed = "none";
-    foreach (string cfg in cands) {
+    foreach (var cand in cands) {
+      string cfg = cand.Key;
+      string pRoot = cand.Value;
       if (!File.Exists(cfg)) continue;
       try {
         string txt = File.ReadAllText(cfg, Encoding.UTF8);
         int idx = txt.IndexOf("\"" + eventName + "\"");
+        if (idx < 0 && eventName == "StopFailure") idx = txt.IndexOf("\"Stop\"");
         if (idx < 0) continue;
         string sub = txt.Substring(idx, Math.Min(2500, txt.Length - idx));
         var m = Regex.Match(sub, "\"command\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)+)\"");
         if (!m.Success) continue;
         string cmdStr = Regex.Unescape(m.Groups[1].Value);
-        if (!string.IsNullOrEmpty(pluginDir)) cmdStr = cmdStr.Replace("${CLAUDE_PLUGIN_ROOT}", pluginDir);
+        if (!string.IsNullOrEmpty(pRoot)) cmdStr = cmdStr.Replace("${CLAUDE_PLUGIN_ROOT}", pRoot);
         if (RunHookExeDirect(cmdStr, payloadJson)) {
           ranCount++;
           sourceUsed = Path.GetFileName(cfg);
@@ -279,7 +293,7 @@ class StandinClaude {
         LogEvent("editor_open_limit_fired", "\"conversationId\":" + JsonEsc(conversationId));
         InvokeHook("UserPromptSubmit", "\"prompt\":\"HIT_LIMIT_EDITOR_OPEN\"");
         Thread.Sleep(80);
-        InvokeHook("StopFailure", "\"error\":\"rate_limit\",\"error_details\":" + JsonEsc(msg));
+        InvokeHook("StopFailure", "\"error\":\"rate_limit\",\"error_details\":" + JsonEsc(msg) + ",\"last_assistant_message\":" + JsonEsc(msg));
       }
       Thread.Sleep(150);
     }
